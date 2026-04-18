@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tapo Live Viewer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="ambient ambient-left"></div>
+    <div class="ambient ambient-right"></div>
+
+    <main class="shell">
+      <section class="masthead">
+        <div>
+          <p class="eyebrow">Tapo Camera Live View</p>
+          <h1>Live feeds first, controls second.</h1>
+          <p class="lede">
+            One container, one dashboard, one HLS feed per camera. The page keeps the live wall at the top so you land on video immediately.
+          </p>
+        </div>
+        <div class="hero-card">
+          <span class="pill" id="stream-state">Checking cameras</span>
+          <div class="stat-row">
+            <span>Total feeds</span>
+            <strong id="camera-count">0</strong>
+          </div>
+          <div class="stat-row">
+            <span>Configured</span>
+            <strong id="configured-count">0</strong>
+          </div>
+          <div class="stat-row">
+            <span>Live</span>
+            <strong id="ready-count">0</strong>
+          </div>
+          <div class="stat-row">
+            <span>Workers</span>
+            <strong id="running-count">0</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="camera-grid" id="camera-grid"></section>
+
+      <section class="overview-grid">
+        <article class="info-card">
+          <p class="panel-kicker">Health</p>
+          <h3 id="health-title">Service online</h3>
+          <p id="health-copy">
+            Waiting for the backend to connect each configured camera and publish the first playlists.
+          </p>
+        </article>
+
+        <article class="info-card info-card-accent">
+          <p class="panel-kicker">Setup</p>
+          <h3>Camera layout</h3>
+          <p>
+            Keep the existing `CAMERA_*` values for camera 1, then add `CAMERA_2_*`, `CAMERA_3_*`, and so on in the env file.
+          </p>
+        </article>
+      </section>
+    </main>
+
+    <template id="camera-card-template">
+      <article class="viewer-card camera-card">
+        <div class="viewer-header">
+          <div>
+            <p class="panel-kicker">Live Feed</p>
+            <h2 data-role="name">Camera</h2>
+          </div>
+          <div class="camera-actions">
+            <span class="pill pill-compact" data-role="state">Checking stream</span>
+            <button class="ghost-button" type="button" data-role="restart">Restart stream</button>
+          </div>
+        </div>
+
+        <div class="camera-banner">
+          <span class="camera-subtitle" data-role="subtitle">Waiting for config</span>
+        </div>
+
+        <div class="video-frame">
+          <video autoplay muted playsinline controls data-role="video"></video>
+          <div class="video-overlay" data-role="overlay">
+            <p data-role="overlay-title">Waiting for live stream</p>
+            <p data-role="overlay-copy">The player will attach as soon as the HLS playlist is ready.</p>
+          </div>
+        </div>
+
+        <div class="timeline-bar" aria-hidden="true">
+          <span></span>
+        </div>
+
+        <div class="camera-meta">
+          <span class="meta-chip" data-role="host">Host: -</span>
+          <span class="meta-chip" data-role="path">Path: -</span>
+          <span class="meta-chip" data-role="playlist">Playlist: Pending</span>
+          <span class="meta-chip" data-role="codec">Codec: -</span>
+          <span class="meta-chip meta-chip-subtle" data-role="pid">PID: -</span>
+          <span class="meta-chip meta-chip-subtle" data-role="restarts">Restarts: 0</span>
+        </div>
+      </article>
+    </template>
+
+    <script src="/vendor/hls/hls.min.js"></script>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

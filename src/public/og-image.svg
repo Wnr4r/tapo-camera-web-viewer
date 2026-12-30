@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" fill="none">
+  <rect width="1200" height="630" fill="#0c1015"/>
+  <rect x="64" y="64" width="1072" height="502" rx="12" fill="#131922" stroke="#273344" stroke-width="2"/>
+  <rect x="96" y="96" width="664" height="374" rx="4" fill="#06090d" stroke="#273344" stroke-width="1.5"/>
+  <path d="M116 144V116H144M712 116H740V144M740 422V450H712M144 450H116V422" stroke="#6bb1ed" stroke-width="2.5"/>
+  <circle cx="428" cy="283" r="48" stroke="#273344" stroke-width="2"/>
+  <circle cx="428" cy="283" r="10" fill="#6bb1ed"/>
+  <rect x="792" y="96" width="312" height="176" rx="4" fill="#1b2430"/>
+  <rect x="792" y="294" width="312" height="176" rx="4" fill="#1b2430"/>
+  <rect x="816" y="124" width="96" height="12" rx="2" fill="#6bb1ed"/>
+  <rect x="816" y="152" width="212" height="10" rx="2" fill="#9fb0c4"/>
+  <rect x="816" y="174" width="164" height="10" rx="2" fill="#3b4c63"/>
+  <rect x="816" y="322" width="72" height="12" rx="2" fill="#58cc96"/>
+  <rect x="816" y="350" width="232" height="10" rx="2" fill="#9fb0c4"/>
+  <rect x="816" y="372" width="180" height="10" rx="2" fill="#3b4c63"/>
+  <text x="96" y="528" fill="#edf2f7" font-family="Barlow, system-ui, sans-serif" font-size="38" font-weight="600">Tapo Viewer</text>
+  <text x="330" y="528" fill="#9fb0c4" font-family="IBM Plex Mono, monospace" font-size="22">Live HLS camera desk and clip archive</text>
+</svg>

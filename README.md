@@ -1,184 +1,201 @@
 # Tapo Viewer
 
-Tapo Viewer is a containerised web app that pulls one or more Tapo RTSP feeds, converts them to HLS with FFmpeg, and serves a browser dashboard for live viewing.
+A self-hosted dashboard for Tapo cameras. It converts each camera's RTSP feed to HLS with FFmpeg, so you can watch, record and review motion in a browser without exposing camera credentials to it.
 
-## What you get
+## Features
 
-- A single Docker service for all configured cameras.
-- One FFmpeg worker and one HLS playlist per camera.
-- Browser playback without exposing camera credentials to the client.
-- A multi-camera dashboard with per-camera restart controls.
+- Live wall for any number of cameras, with grid and focus layouts and per-camera restart.
+- Manual recording, plus automatic recording on motion or a detected person, split into clips of up to 60 seconds.
+- Archive with playback, download, "Keep" (exempt from retention), bulk delete and retention rules.
+- Motion log with each camera's last detection, linked to the saved clips, from its ONVIF event feed.
+- Password login. A device stays logged in until you choose **Log out**.
+- No database: clips, events, sessions and settings are plain files under `./data`.
 
-## Before you start
+## Requirements
 
-You need:
-
-- A Tapo camera model that supports RTSP.
-- Docker and Docker Compose.
-- A dedicated Tapo camera account for third-party access.
-
-Important Tapo notes:
-
-- Create the camera account in `Device Settings -> Advanced Settings -> Camera Account`.
-- This camera account is separate from your normal Tapo app login.
-- Find each camera IP in `Device Settings -> Device Info` or in your router DHCP client list.
-- RTSP usually uses port `554`.
-- The main stream is usually `/stream1`.
-- The lower bitrate stream is usually `/stream2`.
-- ONVIF software such as Agent DVR usually uses port `2020` with the same camera credentials.
-
-Typical RTSP URL:
-
-```text
-rtsp://USERNAME:PASSWORD@CAMERA_IP:554/stream1
-```
+- Docker with Docker Compose.
+- One or more Tapo cameras that support RTSP (motion events tested with the C210).
+- A **camera account** for each camera, created in the Tapo app under `Device Settings → Advanced Settings → Camera Account`. It is separate from your Tapo app login.
+- A fixed IP address for each camera (set a DHCP reservation on your router). The current address is under `Device Settings → Device Info`.
 
 ## Quick start
 
-1. Copy `.env.example` to `.env` if you have not done that already.
-2. Fill in the first camera block.
-3. Fill in the second camera block if you want a second feed.
-4. Start the app with Docker Compose.
-5. Open the dashboard in your browser.
-
-## Environment configuration
-
-Example:
-
-```env
-HOST_BIND=0.0.0.0
-HOST_PORT=3001
-PORT=3000
-TRUST_PROXY=false
-APP_BASIC_AUTH_USERNAME=
-APP_BASIC_AUTH_PASSWORD=
-
-CAMERA_NAME=Front Door
-CAMERA_HOST=192.0.2.10
-CAMERA_PORT=554
-CAMERA_USERNAME=tapo-user
-CAMERA_PASSWORD=change-me
-CAMERA_STREAM_PATH=/stream1
-
-CAMERA_2_NAME=Living Room
-CAMERA_2_HOST=192.0.2.11
-CAMERA_2_PORT=554
-CAMERA_2_USERNAME=tapo-user-2
-CAMERA_2_PASSWORD=change-me-too
-CAMERA_2_STREAM_PATH=/stream1
-
-STREAM_NAME=live
-STREAM_OUTPUT_DIR=/app/data/hls
-HLS_SEGMENT_TIME=1
-HLS_LIST_SIZE=6
-FFMPEG_LOGLEVEL=warning
-FFMPEG_VIDEO_CODEC=copy
-FFMPEG_AUDIO_CODEC=aac
-FFMPEG_AUDIO_BITRATE=128k
-FFMPEG_AUDIO_CHANNELS=1
-FFMPEG_AUDIO_SAMPLE_RATE=44100
-```
-
-How camera blocks work:
-
-- `CAMERA_*` is camera 1.
-- `CAMERA_2_*` is camera 2.
-- `CAMERA_3_*` is camera 3, and so on.
-- Leave a camera block blank if you do not want to use it yet.
-
-Key settings:
-
-- `HOST_BIND`: listen address on the host. Use `127.0.0.1` when you only want local or reverse-proxy access.
-- `HOST_PORT`: port exposed on your machine. Open `http://localhost:HOST_PORT`.
-- `TRUST_PROXY`: set to `true` when running behind a reverse proxy that terminates TLS.
-- `APP_BASIC_AUTH_USERNAME` and `APP_BASIC_AUTH_PASSWORD`: optional dashboard protection. If you set one, you must set both.
-- `CAMERA_NAME`: label shown in the UI.
-- `CAMERA_HOST`: local IP of the camera.
-- `CAMERA_PORT`: usually `554`.
-- `CAMERA_USERNAME` and `CAMERA_PASSWORD`: Tapo camera account credentials.
-- `CAMERA_STREAM_PATH`: usually `/stream1` or `/stream2`.
-- `FFMPEG_VIDEO_CODEC=copy`: lowest CPU usage if the browser accepts the source well.
-- `FFMPEG_VIDEO_CODEC=libx264`: better compatibility if playback is unstable or black.
-
-## Running the app
-
-Start or rebuild:
-
 ```bash
+cp .env.example .env
+chmod 600 .env
+# Edit .env: set the dashboard login and at least one camera.
 docker compose up -d --build
 ```
 
-Open the dashboard:
+Open `http://<server-address>:3001` and log in. If the container keeps restarting, run `docker compose logs` to see which setting is missing.
+
+## Configuration
+
+All settings live in `.env`. Apply changes with `docker compose up -d`.
+
+### Dashboard login and network
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `APP_AUTH_USERNAME` | — | Required. |
+| `APP_AUTH_PASSWORD` | — | Required, at least 8 characters. Wrap in single quotes if it contains `$` or `#`. |
+| `AUTH_DISABLED` | `false` | `true` removes the login. Use only if something else protects the app. |
+| `HOST_BIND` | `0.0.0.0` | Host address to publish on. Use `127.0.0.1` behind a reverse proxy on the same machine. |
+| `HOST_PORT` | `3001` | Host port. |
+| `TRUST_PROXY` | `false` | `true` when exactly one reverse proxy sits in front of the app. |
+
+The older `APP_BASIC_AUTH_USERNAME` and `APP_BASIC_AUTH_PASSWORD` names still work. HTTP Basic authentication is no longer accepted.
+
+### Cameras
+
+Camera 1 uses the `CAMERA_` prefix; further cameras use `CAMERA_2_`, `CAMERA_3_` and so on.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `CAMERA_NAME` | `Camera 1` | Label shown in the dashboard. |
+| `CAMERA_HOST` | — | Camera IP address. |
+| `CAMERA_PORT` | `554` | RTSP port. |
+| `CAMERA_USERNAME`, `CAMERA_PASSWORD` | — | The camera account. |
+| `CAMERA_STREAM_PATH` | `/stream1` | `/stream2` is the lower-bitrate feed. |
+| `CAMERA_ONVIF_PORT` | `2020` | Used for motion events. |
+| `CAMERA_ONVIF_USERNAME`, `CAMERA_ONVIF_PASSWORD` | camera account | Only if ONVIF needs different credentials. |
+| `CAMERA_EVENTS_ENABLED` | `true` | ONVIF event detection. |
+| `CAMERA_MOTION_EVENTS_ENABLED` | `true` | Motion and person events. |
+| `CAMERA_MOTION_RECORDING_ENABLED` | `true` | Initial state of **Auto-save motion**. The dashboard toggle overrides it and is remembered. |
+
+### Recording, retention and events
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `RECORDING_CHUNK_SECONDS` | `60` | Clip length; values above 60 are capped. Each clip appears in the archive as soon as it finishes. A manual recording stops after 10 minutes; a motion recording lasts as long as the detection. |
+| `RECORDING_RETENTION_MAX_CLIPS` | off | Newest clips to keep per camera. |
+| `RECORDING_RETENTION_MAX_AGE_DAYS` | off | Delete clips older than this. |
+| `EVENT_RECORDING_POST_SECONDS` | `20` | Recording time after motion ends. There is no pre-roll. |
+| `EVENT_TIMELINE_LIMIT` | `12` | Detections shown per camera. |
+| `EVENT_RETENTION_MAX_AGE_DAYS` | off | Delete motion log entries older than this. Clips are not affected. |
+
+Set at least one recording retention limit, otherwise the disk will eventually fill. Kept clips are never removed automatically.
+
+### Video and audio
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `FFMPEG_VIDEO_CODEC` | `copy` | `libx264` uses more CPU but helps if the live view is black or unstable. |
+| `RECORDING_VIDEO_CODEC` | `copy` | `libx264` if saved clips do not play in your browser. |
+| `HLS_SEGMENT_TIME` | `1` | Seconds per live segment. |
+| `HLS_LIST_SIZE` | `6` | Segments in the live playlist. |
+
+`.env.example` lists the remaining tuning options.
+
+## Production deployment
+
+### HTTPS
+
+On a plain HTTP address the password and video travel unencrypted. For anything beyond a trusted home network, use a VPN such as Tailscale or WireGuard, or put a TLS reverse proxy in front. Set in `.env`:
+
+```env
+HOST_BIND=127.0.0.1
+TRUST_PROXY=true
+```
+
+Caddy (obtains certificates automatically):
 
 ```text
-http://localhost:3001
+cameras.example.com {
+    reverse_proxy 127.0.0.1:3001
+}
 ```
 
-Useful commands:
+Nginx must forward the original host, or logins are rejected as cross-origin:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3001;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Never forward the cameras' RTSP or ONVIF ports to the internet.
+
+### Sessions and security
+
+- Sessions are stored (hashed) in `data/state/sessions.json`, so they survive restarts and rebuilds.
+- **Log out** ends the session on that device only. Changing the username or password signs out every device; so does deleting `sessions.json` and restarting.
+- Browsers limit cookies to 400 days. The app renews the cookie while you use it, so only a device left unused for over 400 days has to log in again.
+- Five wrong passwords from one address block further attempts from it for 15 minutes.
+- The container runs the app as an unprivileged user on a read-only filesystem with minimal capabilities. Only `./data` is writable.
+
+### Operations
 
 ```bash
-docker compose logs -f
-docker compose restart
-docker compose down
+docker compose ps                  # status and health
+docker compose logs -f             # logs (rotated at 3 × 10 MB)
+docker compose up -d --build       # apply code updates
+docker compose down                # stop
 ```
 
-## Production notes
+Restarting interrupts the live feeds and finalises any recording in progress.
 
-Recommended minimum production settings:
+**Backup:** copy `.env` and `data/` (excluding `data/hls`, which is temporary).
 
-- Set `APP_BASIC_AUTH_USERNAME` and `APP_BASIC_AUTH_PASSWORD`.
-- If you front the app with Caddy, Nginx, or Traefik on the same host, set `HOST_BIND=127.0.0.1`.
-- If TLS is terminated by a reverse proxy, set `TRUST_PROXY=true`.
-- Keep the app on a trusted network or behind a VPN. Do not expose camera RTSP ports directly to the internet.
+## HTTP API
 
-Health endpoints:
+`/health` and `/ready` are public. `/ready` returns `200` only when every configured camera has a live playlist. Everything else needs the session cookie.
 
-- `/health`: liveness check for the web service.
-- `/ready`: readiness check. Returns `200` only when all configured cameras have live playlists.
+```bash
+curl -c cookies -H 'Content-Type: application/json' \
+  -d '{"username":"...","password":"..."}' http://localhost:3001/api/auth/login
+curl -b cookies http://localhost:3001/api/status
+```
 
-The app now returns proper `404` responses for missing playlists and API routes instead of falling back to the HTML dashboard.
+| Method and path | Purpose |
+| --- | --- |
+| `POST /api/auth/login`, `POST /api/auth/logout` | Start or end a session. |
+| `GET /api/auth/session` | Whether a login is required and active. |
+| `GET /api/status` | Stream, recording and motion status. |
+| `GET /api/recordings` | Clips and motion timeline. |
+| `POST /api/cameras/:id/restart` | Restart a live stream. |
+| `POST /api/cameras/:id/recordings/start`, `.../stop` | Manual recording. |
+| `PATCH`, `DELETE /api/cameras/:id/recordings/:recordingId` | Keep or delete a clip. |
+| `POST /api/cameras/:id/recordings/bulk-delete`, `.../prune` | Bulk delete or apply retention. |
+| `POST /api/cameras/:id/motion-recording` | Set auto-save: `{"enabled": true}`. |
+| `POST /api/cameras/:id/events/test-motion` | Simulate motion to test recording. |
 
-## Reverse proxy example
+## Development
 
-Typical pattern:
+Requires Node.js 22 or later and FFmpeg.
 
-1. Set `HOST_BIND=127.0.0.1` in `.env`.
-2. Keep the container published on `127.0.0.1:3001`.
-3. Terminate HTTPS in Caddy or Nginx.
-4. Forward requests to `http://127.0.0.1:3001`.
-
-## How the UI is laid out
-
-- The top of the page is the live camera wall.
-- Summary and health cards sit below the feeds.
-- Each camera card shows host, stream path, codec, worker state, and a restart button.
+```bash
+npm ci
+npm test
+npm run dev        # reads .env; set PORT and the *_OUTPUT_DIR paths for local use
+```
 
 ## Troubleshooting
 
-Feed is black:
+**Live picture freezes**
+- While the tab is visible, the viewer reconnects an affected player after about 12 seconds without frame progress. This does not restart the camera or interrupt recordings.
+- On browsers that report recent user interaction, unexpected pauses also trigger recovery. Pauses near a user action are treated as intentional. If autoplay is blocked or the browser cannot distinguish pauses, press Play.
 
-- Confirm the camera IP and credentials are correct.
-- Confirm RTSP is enabled in the Tapo app.
-- Try `/stream2` if `/stream1` is too heavy.
-- If the browser still struggles, set `FFMPEG_VIDEO_CODEC=libx264` and rebuild.
+**Live view is black or offline**
+- Check the camera IP and camera account, and try the RTSP URL in VLC: `rtsp://USER:PASSWORD@CAMERA_IP:554/stream1`.
+- Try `CAMERA_STREAM_PATH=/stream2`, or `FFMPEG_VIDEO_CODEC=libx264` if the feed connects but does not play.
 
-Feed looks cropped or zoomed:
+**Motion timeline is empty**
+- A live picture does not confirm motion detection. The motion log shows `Listening` once the camera accepts the ONVIF subscription. In `/api/status`, `eventDetection.lastPullAt` is the last time the camera reported motion state.
+- Tapo cameras leave requests unanswered while nothing changes, so the app replaces a quiet subscription every 2 seconds. `Retrying` means repeated requests failed.
+- Cameras can report a person or motion in short bursts with long gaps. If clips stop while someone is still in view, raise `EVENT_RECORDING_POST_SECONDS`.
+- Check that port `2020` is reachable from the server, and look for ONVIF errors in the logs.
+- While motion or a person is reported, recording continues. With a clip limit set, busy rooms rotate through it quickly.
+- Which detections a camera sends depends on its settings in the Tapo app (motion detection, person detection).
 
-- The UI is designed to fit the full frame in the player.
-- If the image still looks wrong, check whether the camera itself is using a cropped digital zoom or lens mode in the Tapo app.
+**Recording fails or clips do not play**
+- The live feed must be running before you can record.
+- Check the logs, confirm `./data` is writable, and try `RECORDING_VIDEO_CODEC=libx264`.
 
-Second camera does not appear:
-
-- Make sure `CAMERA_2_HOST`, `CAMERA_2_USERNAME`, and `CAMERA_2_PASSWORD` are filled in.
-- Rebuild after editing `.env` with `docker compose up -d --build`.
-
-Worker is running but no stream appears:
-
-- Check logs with `docker compose logs -f`.
-- Try the same RTSP URL in VLC to confirm the camera is reachable.
-- Switch from `copy` to `libx264` if browser playback is the problem rather than the RTSP feed itself.
-
-Dashboard asks for authentication:
-
-- This is expected if `APP_BASIC_AUTH_USERNAME` and `APP_BASIC_AUTH_PASSWORD` are set.
-- Use the browser prompt or your reverse proxy credentials flow to access the app.
+**Login fails**
+- `Too many attempts`: wait 15 minutes or restart the container.
+- `Cross-origin request blocked`: your reverse proxy is not forwarding the `Host` header (see above).
+- A password containing `$` or `#` must be wrapped in single quotes in `.env`.

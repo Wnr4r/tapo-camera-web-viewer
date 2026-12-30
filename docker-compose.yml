@@ -6,8 +6,25 @@ services:
     restart: unless-stopped
     init: true
     stop_grace_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Only what the entrypoint needs to fix ./data ownership and drop to an unprivileged user,
+    # plus KILL so the init process can forward stop signals to that user.
+    cap_add:
+      - CHOWN
+      - KILL
+      - SETGID
+      - SETUID
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     env_file:
       - .env
     ports:

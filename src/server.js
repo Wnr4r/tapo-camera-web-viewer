@@ -1,97 +1,20 @@
 const path = require("node:path");
-const { timingSafeEqual } = require("node:crypto");
 
 require("dotenv").config();
 
 const compression = require("compression");
 const express = require("express");
 const helmet = require("helmet");
-const { createConfig } = require("./camera-config");
+const { createAuth, getAuthConfig, rejectCrossOrigin } = require("./auth");
+const { createConfig, getBoolean } = require("./camera-config");
+const { EventManager } = require("./event-manager");
+const { EventStore } = require("./event-store");
+const { RecordingManager } = require("./recording-manager");
+const { SettingsStore } = require("./settings-store");
 const { StreamManager } = require("./stream-manager");
 
-function getBoolean(name, defaultValue = false) {
-  const value = process.env[name];
-
-  if (!value) {
-    return defaultValue;
-  }
-
-  return ["1", "true", "yes", "on"].includes(value.toLowerCase());
-}
-
-function getServerConfig() {
-  const basicAuthUsername = process.env.APP_BASIC_AUTH_USERNAME?.trim() || "";
-  const basicAuthPassword = process.env.APP_BASIC_AUTH_PASSWORD?.trim() || "";
-
-  if ((basicAuthUsername && !basicAuthPassword) || (!basicAuthUsername && basicAuthPassword)) {
-    throw new Error("APP_BASIC_AUTH_USERNAME and APP_BASIC_AUTH_PASSWORD must be set together.");
-  }
-
-  return {
-    basicAuthEnabled: Boolean(basicAuthUsername && basicAuthPassword),
-    basicAuthUsername,
-    basicAuthPassword,
-    trustProxy: getBoolean("TRUST_PROXY", false)
-  };
-}
-
-function safeCompare(left, right) {
-  const leftBuffer = Buffer.from(left, "utf8");
-  const rightBuffer = Buffer.from(right, "utf8");
-
-  if (leftBuffer.length !== rightBuffer.length) {
-    return false;
-  }
-
-  return timingSafeEqual(leftBuffer, rightBuffer);
-}
-
-function requestAuthentication(response) {
-  response.setHeader("WWW-Authenticate", 'Basic realm="Tapo Viewer"');
-  response.status(401).send("Authentication required");
-}
-
-function createBasicAuthMiddleware(serverConfig) {
-  return (request, response, next) => {
-    if (!serverConfig.basicAuthEnabled || request.path === "/health" || request.path === "/ready") {
-      next();
-      return;
-    }
-
-    const authorization = request.headers.authorization;
-
-    if (!authorization?.startsWith("Basic ")) {
-      requestAuthentication(response);
-      return;
-    }
-
-    let decoded;
-
-    try {
-      decoded = Buffer.from(authorization.slice(6), "base64").toString("utf8");
-    } catch {
-      requestAuthentication(response);
-      return;
-    }
-
-    const separatorIndex = decoded.indexOf(":");
-
-    if (separatorIndex === -1) {
-      requestAuthentication(response);
-      return;
-    }
-
-    const username = decoded.slice(0, separatorIndex);
-    const password = decoded.slice(separatorIndex + 1);
-
-    if (!safeCompare(username, serverConfig.basicAuthUsername) || !safeCompare(password, serverConfig.basicAuthPassword)) {
-      requestAuthentication(response);
-      return;
-    }
-
-    next();
-  };
-}
+const EVENT_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const SHUTDOWN_DEADLINE_MS = 13000;
 
 function shouldCompress(request, response) {
   if (request.path.startsWith("/stream/")) {
@@ -107,8 +30,8 @@ function createContentSecurityPolicy() {
     directives: {
       "default-src": ["'self'"],
       "script-src": ["'self'"],
-      "style-src": ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-      "font-src": ["'self'", "https://fonts.gstatic.com", "data:"],
+      "style-src": ["'self'"],
+      "font-src": ["'self'", "data:"],
       "img-src": ["'self'", "data:", "blob:"],
       "media-src": ["'self'", "blob:"],
       "worker-src": ["'self'", "blob:"],
@@ -119,20 +42,69 @@ function createContentSecurityPolicy() {
   };
 }
 
-function collectStatuses(streamManagers) {
-  return streamManagers.map((streamManager) => streamManager.getStatus());
+function collectCameraStatuses(streamManagers, recordingManagers, eventManagers) {
+  return streamManagers.map((streamManager) => {
+    const streamStatus = streamManager.getStatus();
+
+    return {
+      ...streamStatus,
+      recording: recordingManagers.get(streamStatus.id)?.getStatus() || null,
+      eventDetection: eventManagers.get(streamStatus.id)?.getStatus() || null
+    };
+  });
+}
+
+async function collectRecordingLibrary(streamManagers, recordingManagers, eventManagers, eventStores) {
+  return Promise.all(
+    streamManagers.map(async (streamManager) => {
+      const streamStatus = streamManager.getStatus();
+      const recordingManager = recordingManagers.get(streamStatus.id);
+      const eventStore = eventStores.get(streamStatus.id);
+      const recordings = recordingManager ? await recordingManager.listRecordings() : [];
+      const events = eventStore ? await eventStore.listEvents() : [];
+
+      return {
+        id: streamStatus.id,
+        name: streamStatus.name,
+        configured: streamStatus.configured,
+        cameraHost: streamStatus.cameraHost,
+        recording: recordingManager?.getStatus() || null,
+        eventDetection: eventManagers.get(streamStatus.id)?.getStatus() || null,
+        retentionPolicy: recordingManager?.getRetentionPolicy() || null,
+        recordings,
+        events: events.map((event) => ({
+          ...event,
+          // Matching on the clip's event id too makes clips available while the event is still active.
+          linkedRecordings: recordings.filter(
+            (recording) => recording.triggerEventId === event.id || event.recordingIds?.includes(recording.id)
+          )
+        }))
+      };
+    })
+  );
 }
 
 async function main() {
   const config = createConfig();
-  const serverConfig = getServerConfig();
+  const authConfig = getAuthConfig();
+  const stateDir = process.env.APP_STATE_DIR || path.join(process.cwd(), "data", "state");
+  const auth = createAuth(authConfig, path.join(stateDir, "sessions.json"));
+  const settings = new SettingsStore(path.join(stateDir, "settings.json"));
   const app = express();
   const streamManagers = config.cameras.map((cameraConfig) => new StreamManager(cameraConfig));
+  const recordingManagers = new Map(config.cameras.map((cameraConfig) => [cameraConfig.id, new RecordingManager(cameraConfig)]));
+  const eventStores = new Map(config.cameras.map((cameraConfig) => [cameraConfig.id, new EventStore(cameraConfig)]));
+  const eventManagers = new Map(
+    config.cameras.map((cameraConfig) => [
+      cameraConfig.id,
+      new EventManager(cameraConfig, recordingManagers.get(cameraConfig.id), eventStores.get(cameraConfig.id), settings)
+    ])
+  );
   const managersById = new Map(streamManagers.map((streamManager) => [streamManager.config.id, streamManager]));
   const publicDir = path.join(__dirname, "public");
   const vendorDir = path.join(process.cwd(), "node_modules", "hls.js", "dist");
 
-  app.set("trust proxy", serverConfig.trustProxy);
+  app.set("trust proxy", getBoolean("TRUST_PROXY", false) ? 1 : false);
   app.disable("x-powered-by");
   app.use(
     helmet({
@@ -141,8 +113,59 @@ async function main() {
     })
   );
   app.use(compression({ filter: shouldCompress }));
-  app.use(express.json({ limit: "1kb" }));
-  app.use(createBasicAuthMiddleware(serverConfig));
+  app.use(rejectCrossOrigin);
+  // Large enough for "select all" bulk deletes.
+  app.use(express.json({ limit: "64kb" }));
+
+  app.get("/health", (_request, response) => {
+    const statuses = collectCameraStatuses(streamManagers, recordingManagers, eventManagers);
+
+    response.json({
+      ok: true,
+      cameraCount: statuses.length,
+      camerasConfigured: statuses.filter((status) => status.configured).length,
+      camerasReady: statuses.filter((status) => status.playlistReady).length
+    });
+  });
+
+  app.get("/ready", (_request, response) => {
+    const statuses = collectCameraStatuses(streamManagers, recordingManagers, eventManagers);
+    const configuredCount = statuses.filter((status) => status.configured).length;
+    const readyCount = statuses.filter((status) => status.playlistReady).length;
+    const ready = configuredCount > 0 && readyCount === configuredCount;
+
+    response.status(ready ? 200 : 503).json({
+      ok: ready,
+      cameraCount: statuses.length,
+      camerasConfigured: configuredCount,
+      camerasReady: readyCount
+    });
+  });
+
+  // Everything registered above requireAuth is public: health checks and the login screen.
+  app.use("/api", (_request, response, next) => {
+    response.setHeader("Cache-Control", "no-store");
+    next();
+  });
+  app.use("/api/auth", auth.router);
+  app.use("/fonts", express.static(path.join(publicDir, "fonts"), { immutable: true, maxAge: "1y" }));
+
+  for (const asset of ["styles.css", "favicon.svg", "login.js"]) {
+    app.get(`/${asset}`, (_request, response) => {
+      response.sendFile(path.join(publicDir, asset), { headers: { "Cache-Control": "no-store" } });
+    });
+  }
+
+  app.get("/login", (request, response) => {
+    if (!auth.enabled || auth.getSession(request, response)) {
+      response.redirect("/");
+      return;
+    }
+
+    response.sendFile(path.join(publicDir, "login.html"), { headers: { "Cache-Control": "no-store" } });
+  });
+
+  app.use(auth.requireAuth);
 
   app.use(
     "/vendor/hls",
@@ -161,45 +184,91 @@ async function main() {
     express.static(config.outputRootDir, { fallthrough: false })
   );
   app.use(
+    "/recordings",
+    (request, response, next) => {
+      response.setHeader("Cache-Control", "no-store");
+      next();
+    },
+    express.static(config.recordingRootDir, { fallthrough: false })
+  );
+  app.use(
     express.static(publicDir, {
-      maxAge: "1h",
+      maxAge: 0,
       setHeaders: (response, filePath) => {
-        if (filePath.endsWith("index.html")) {
+        if (filePath.endsWith(".html") || filePath.endsWith(".js") || filePath.endsWith(".css")) {
           response.setHeader("Cache-Control", "no-store");
         }
       }
     })
   );
 
-  app.get("/health", (_request, response) => {
-    const statuses = collectStatuses(streamManagers);
-
-    response.json({
-      ok: true,
-      cameraCount: statuses.length,
-      camerasConfigured: statuses.filter((status) => status.configured).length,
-      camerasReady: statuses.filter((status) => status.playlistReady).length
-    });
-  });
-
-  app.get("/ready", (_request, response) => {
-    const statuses = collectStatuses(streamManagers);
-    const configuredCount = statuses.filter((status) => status.configured).length;
-    const readyCount = statuses.filter((status) => status.playlistReady).length;
-    const ready = configuredCount > 0 && readyCount === configuredCount;
-
-    response.status(ready ? 200 : 503).json({
-      ok: ready,
-      cameraCount: statuses.length,
-      camerasConfigured: configuredCount,
-      camerasReady: readyCount
-    });
-  });
-
   app.get("/api/status", (_request, response) => {
     response.json({
-      cameras: collectStatuses(streamManagers)
+      cameras: collectCameraStatuses(streamManagers, recordingManagers, eventManagers)
     });
+  });
+
+  app.get("/api/recordings", async (_request, response, next) => {
+    try {
+      response.json({
+        cameras: await collectRecordingLibrary(streamManagers, recordingManagers, eventManagers, eventStores)
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/cameras/:cameraId/events/test-motion", async (request, response, next) => {
+    try {
+      const eventManager = eventManagers.get(request.params.cameraId);
+
+      if (!eventManager) {
+        response.status(404).json({
+          ok: false,
+          error: "Camera not found"
+        });
+        return;
+      }
+
+      const durationSeconds = Number.parseInt(String(request.body?.durationSeconds || ""), 10);
+      const event = await eventManager.triggerTestMotion(Number.isInteger(durationSeconds) ? durationSeconds : undefined);
+      response.status(202).json({
+        ok: true,
+        event,
+        eventDetection: eventManager.getStatus()
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/cameras/:cameraId/motion-recording", async (request, response, next) => {
+    try {
+      const eventManager = eventManagers.get(request.params.cameraId);
+
+      if (!eventManager) {
+        response.status(404).json({
+          ok: false,
+          error: "Camera not found"
+        });
+        return;
+      }
+
+      if (typeof request.body?.enabled !== "boolean") {
+        response.status(400).json({
+          ok: false,
+          error: "Provide enabled as a boolean."
+        });
+        return;
+      }
+
+      response.json({
+        ok: true,
+        eventDetection: await eventManager.setMotionRecordingEnabled(request.body.enabled)
+      });
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.post("/api/cameras/:cameraId/restart", async (request, response, next) => {
@@ -221,16 +290,170 @@ async function main() {
     }
   });
 
-  app.get("*", (request, response, next) => {
-    if (request.path.startsWith("/api/") || request.path.startsWith("/stream/") || request.path.startsWith("/vendor/")) {
-      next();
-      return;
-    }
+  app.post("/api/cameras/:cameraId/recordings/start", async (request, response, next) => {
+    try {
+      const recordingManager = recordingManagers.get(request.params.cameraId);
 
+      if (!recordingManager) {
+        response.status(404).json({
+          ok: false,
+          error: "Camera not found"
+        });
+        return;
+      }
+
+      await recordingManager.startRecording();
+      response.status(202).json({
+        ok: true,
+        recording: recordingManager.getStatus()
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/cameras/:cameraId/recordings/stop", async (request, response, next) => {
+    try {
+      const recordingManager = recordingManagers.get(request.params.cameraId);
+
+      if (!recordingManager) {
+        response.status(404).json({
+          ok: false,
+          error: "Camera not found"
+        });
+        return;
+      }
+
+      await recordingManager.stopRecording();
+      response.json({
+        ok: true,
+        recording: recordingManager.getStatus()
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/cameras/:cameraId/recordings/prune", async (request, response, next) => {
+    try {
+      const recordingManager = recordingManagers.get(request.params.cameraId);
+
+      if (!recordingManager) {
+        response.status(404).json({
+          ok: false,
+          error: "Camera not found"
+        });
+        return;
+      }
+
+      response.json({
+        ok: true,
+        result: await recordingManager.applyRetention()
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/cameras/:cameraId/recordings/bulk-delete", async (request, response, next) => {
+    try {
+      const recordingManager = recordingManagers.get(request.params.cameraId);
+
+      if (!recordingManager) {
+        response.status(404).json({
+          ok: false,
+          error: "Camera not found"
+        });
+        return;
+      }
+
+      if (!Array.isArray(request.body?.recordingIds)) {
+        response.status(400).json({
+          ok: false,
+          error: "recordingIds must be an array."
+        });
+        return;
+      }
+
+      response.json({
+        ok: true,
+        result: await recordingManager.deleteRecordings(request.body.recordingIds)
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.patch("/api/cameras/:cameraId/recordings/:recordingId", async (request, response, next) => {
+    try {
+      const recordingManager = recordingManagers.get(request.params.cameraId);
+
+      if (!recordingManager) {
+        response.status(404).json({
+          ok: false,
+          error: "Camera not found"
+        });
+        return;
+      }
+
+      if (typeof request.body?.isPermanent !== "boolean") {
+        response.status(400).json({
+          ok: false,
+          error: "isPermanent must be a boolean."
+        });
+        return;
+      }
+
+      response.json({
+        ok: true,
+        recording: await recordingManager.setRecordingPermanent(
+          request.params.recordingId,
+          request.body.isPermanent
+        )
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete("/api/cameras/:cameraId/recordings/:recordingId", async (request, response, next) => {
+    try {
+      const recordingManager = recordingManagers.get(request.params.cameraId);
+
+      if (!recordingManager) {
+        response.status(404).json({
+          ok: false,
+          error: "Camera not found"
+        });
+        return;
+      }
+
+      response.json({
+        ok: true,
+        recording: await recordingManager.deleteRecording(request.params.recordingId)
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/", (_request, response) => {
     response.sendFile(path.join(publicDir, "index.html"));
   });
 
-  app.use((_request, response) => {
+  app.use((request, response) => {
+    if (
+      request.method === "GET" &&
+      !request.path.startsWith("/api/") &&
+      !request.path.startsWith("/stream/") &&
+      !request.path.startsWith("/recordings/") &&
+      !request.path.startsWith("/vendor/") &&
+      request.accepts("html")
+    ) {
+      response.status(404).sendFile(path.join(publicDir, "404.html"));
+      return;
+    }
+
     response.status(404).json({
       ok: false,
       error: "Not found"
@@ -238,12 +461,23 @@ async function main() {
   });
 
   app.use((error, _request, response, _next) => {
-    console.error(error);
+    // Expected client errors (such as an expired HLS segment) would otherwise flood the logs.
+    if (!(error.status >= 400 && error.status < 500)) {
+      console.error(error);
+    }
 
     if (error.status === 404) {
       response.status(404).json({
         ok: false,
         error: "Not found"
+      });
+      return;
+    }
+
+    if (typeof error.status === "number" && error.status >= 400 && error.status < 600) {
+      response.status(error.status).json({
+        ok: false,
+        error: error.message
       });
       return;
     }
@@ -254,8 +488,21 @@ async function main() {
     });
   });
 
+  function pruneEvents() {
+    for (const eventStore of eventStores.values()) {
+      eventStore.pruneEvents().catch((error) => console.error("Failed to prune motion events", error));
+    }
+  }
+
   const server = app.listen(config.port, async () => {
     console.log(`Tapo viewer listening on port ${config.port}`);
+
+    if (!auth.enabled) {
+      console.warn("AUTH_DISABLED is set: anyone who can reach this port can view and delete footage.");
+    }
+
+    pruneEvents();
+    setInterval(pruneEvents, EVENT_PRUNE_INTERVAL_MS).unref();
 
     const configuredCount = streamManagers.filter((streamManager) => streamManager.config.isConfigured).length;
 
@@ -275,11 +522,26 @@ async function main() {
         console.error(`Failed to start ${streamManagers[index].config.name}`, result.reason);
       }
     });
+
+    await Promise.allSettled([...recordingManagers.values()].map((recordingManager) => recordingManager.applyRetention()));
+    await Promise.allSettled([...eventManagers.values()].map((eventManager) => eventManager.start()));
   });
 
+  let shuttingDown = false;
+
   async function shutdown(signal) {
+    if (shuttingDown) {
+      return;
+    }
+
+    shuttingDown = true;
     console.log(`Received ${signal}, shutting down`);
+    setTimeout(() => process.exit(1), SHUTDOWN_DEADLINE_MS).unref();
     server.close();
+
+    // Stop triggers first, then finalise clips while their source playlists still exist.
+    await Promise.allSettled([...eventManagers.values()].map((eventManager) => eventManager.stop()));
+    await Promise.allSettled([...recordingManagers.values()].map((recordingManager) => recordingManager.stop()));
     await Promise.allSettled(streamManagers.map((streamManager) => streamManager.stop()));
     process.exit(0);
   }

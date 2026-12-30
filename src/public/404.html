@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0c1015" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Page not found — Tapo Viewer</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/barlow-600.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/styles.css?v=20261221-1" />
+  </head>
+  <body>
+    <header class="mast">
+      <div class="mast-inner">
+        <a class="mast-brand" href="/">
+          <svg class="brand-mark" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 8.5V5.5C4 4.67 4.67 4 5.5 4H8.5M15.5 4H18.5C19.33 4 20 4.67 20 5.5V8.5M20 15.5V18.5C20 19.33 19.33 20 18.5 20H15.5M8.5 20H5.5C4.67 20 4 19.33 4 18.5V15.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" />
+            <circle cx="12" cy="12" r="3.5" stroke="currentColor" stroke-width="1.75" />
+          </svg>
+          <span class="wordmark">Tapo Viewer</span>
+        </a>
+        <div class="mast-actions">
+          <a class="btn btn-secondary" href="/">Live wall</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="shell not-found-shell">
+      <section class="not-found-card" aria-labelledby="not-found-title">
+        <div class="not-found-stage" aria-hidden="true">
+          <div class="viewfinder">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <p class="not-found-code">404</p>
+          <p class="not-found-caption">No signal on this route</p>
+        </div>
+
+        <div class="not-found-body">
+          <h1 id="not-found-title">Signal not found</h1>
+          <p class="section-lede">
+            The address you requested does not match a live camera wall, clip archive, or status endpoint on this desk.
+          </p>
+          <div class="not-found-actions">
+            <a class="btn btn-primary" href="/">Return to live wall</a>
+            <a class="btn btn-secondary" href="/health">Check service health</a>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

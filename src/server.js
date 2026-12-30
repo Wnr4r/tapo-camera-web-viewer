@@ -9,6 +9,7 @@ const { createAuth, getAuthConfig, rejectCrossOrigin } = require("./auth");
 const { createConfig, getBoolean } = require("./camera-config");
 const { EventManager } = require("./event-manager");
 const { EventStore } = require("./event-store");
+const { PtzError, PtzManager } = require("./ptz-manager");
 const { RecordingManager } = require("./recording-manager");
 const { SettingsStore } = require("./settings-store");
 const { StreamManager } = require("./stream-manager");
@@ -100,6 +101,7 @@ async function main() {
       new EventManager(cameraConfig, recordingManagers.get(cameraConfig.id), eventStores.get(cameraConfig.id), settings)
     ])
   );
+  const ptzManagers = new Map(config.cameras.map((cameraConfig) => [cameraConfig.id, new PtzManager(cameraConfig)]));
   const managersById = new Map(streamManagers.map((streamManager) => [streamManager.config.id, streamManager]));
   const publicDir = path.join(__dirname, "public");
   const vendorDir = path.join(process.cwd(), "node_modules", "hls.js", "dist");
@@ -437,6 +439,47 @@ async function main() {
     }
   });
 
+  function withPtz(handler) {
+    return async (request, response, next) => {
+      const ptzManager = ptzManagers.get(request.params.cameraId);
+
+      if (!ptzManager) {
+        response.status(404).json({ ok: false, error: "Camera not found" });
+        return;
+      }
+
+      try {
+        await handler(ptzManager, request, response);
+      } catch (error) {
+        if (error instanceof PtzError) {
+          response.status(error.status).json({ ok: false, error: error.message });
+          return;
+        }
+
+        next(error);
+      }
+    };
+  }
+
+  app.get("/api/cameras/:cameraId/ptz", withPtz(async (ptzManager, _request, response) => {
+    response.json({ ok: true, ...(await ptzManager.getCapabilities()) });
+  }));
+
+  app.post("/api/cameras/:cameraId/ptz/move", withPtz(async (ptzManager, request, response) => {
+    await ptzManager.move(request.body?.direction, request.body?.durationMs);
+    response.json({ ok: true });
+  }));
+
+  app.post("/api/cameras/:cameraId/ptz/stop", withPtz(async (ptzManager, _request, response) => {
+    await ptzManager.stop();
+    response.json({ ok: true });
+  }));
+
+  app.post("/api/cameras/:cameraId/ptz/presets/goto", withPtz(async (ptzManager, request, response) => {
+    await ptzManager.gotoPreset(request.body?.id);
+    response.json({ ok: true });
+  }));
+
   app.get("/", (_request, response) => {
     response.sendFile(path.join(publicDir, "index.html"));
   });
@@ -540,6 +583,7 @@ async function main() {
     server.close();
 
     // Stop triggers first, then finalise clips while their source playlists still exist.
+    await Promise.allSettled([...ptzManagers.values()].map((ptzManager) => ptzManager.close()));
     await Promise.allSettled([...eventManagers.values()].map((eventManager) => eventManager.stop()));
     await Promise.allSettled([...recordingManagers.values()].map((recordingManager) => recordingManager.stop()));
     await Promise.allSettled(streamManagers.map((streamManager) => streamManager.stop()));

@@ -8,6 +8,7 @@ A self-hosted dashboard for Tapo cameras. It converts each camera's RTSP feed to
 - Manual recording, plus automatic recording on motion or a detected person, split into clips of up to 60 seconds.
 - Archive with playback, download, "Keep" (exempt from retention), bulk delete and retention rules.
 - Motion log with each camera's last detection, linked to the saved clips, from its ONVIF event feed.
+- Pan, tilt and saved preset positions over ONVIF, on cameras that support them. Hold an arrow to keep moving.
 - Password login. A device stays logged in until you choose **Log out**.
 - No database: clips, events, sessions and settings are plain files under `./data`.
 
@@ -162,6 +163,9 @@ curl -b cookies http://localhost:3001/api/status
 | `POST /api/cameras/:id/recordings/bulk-delete`, `.../prune` | Bulk delete or apply retention. |
 | `POST /api/cameras/:id/motion-recording` | Set auto-save: `{"enabled": true}`. |
 | `POST /api/cameras/:id/events/test-motion` | Simulate motion to test recording. |
+| `GET /api/cameras/:id/ptz` | Whether the camera can pan and tilt, and its saved presets. |
+| `POST /api/cameras/:id/ptz/move`, `.../stop` | Step in a direction: `{"direction": "left"}` (`up`, `down`, `left`, `right`). The camera stops by itself after about 400 ms. |
+| `POST /api/cameras/:id/ptz/presets/goto` | Move to a saved preset: `{"id": "1"}`. |
 
 ## Development
 
@@ -194,6 +198,11 @@ npm run dev        # reads .env; set PORT and the *_OUTPUT_DIR paths for local u
 **Recording fails or clips do not play**
 - The live feed must be running before you can record.
 - Check the logs, confirm `./data` is writable, and try `RECORDING_VIDEO_CODEC=libx264`.
+
+**Pan and tilt controls are missing or fail**
+- The controls only appear on cameras that report pan and tilt over ONVIF. Fixed-lens models show the video without them.
+- They use the same ONVIF port (`2020`) and camera account as motion events. If the panel stays hidden, check that the account works over ONVIF and that the server can reach the port.
+- Presets are the ones saved in the Tapo app. To add one, save it there.
 
 **Login fails**
 - `Too many attempts`: wait 15 minutes or restart the container.

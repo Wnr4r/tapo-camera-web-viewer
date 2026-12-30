@@ -250,6 +250,21 @@
           </div>
         </div>
 
+        <div class="ptz-panel" data-role="ptz" hidden>
+          <div class="ptz-pad" role="group" aria-label="Pan and tilt">
+            <button class="btn btn-secondary ptz-btn ptz-up" type="button" data-ptz="up" aria-label="Tilt up"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 10 8 5.5 12.5 10" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+            <button class="btn btn-secondary ptz-btn ptz-left" type="button" data-ptz="left" aria-label="Pan left"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+            <button class="btn btn-quiet ptz-btn ptz-stop" type="button" data-role="ptz-stop" aria-label="Stop moving">Stop</button>
+            <button class="btn btn-secondary ptz-btn ptz-right" type="button" data-ptz="right" aria-label="Pan right"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+            <button class="btn btn-secondary ptz-btn ptz-down" type="button" data-ptz="down" aria-label="Tilt down"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+          </div>
+          <label class="ptz-presets" data-role="ptz-presets-wrap" hidden>
+            <span class="ptz-presets-label">Preset position</span>
+            <select data-role="ptz-presets"></select>
+          </label>
+          <p class="ptz-note" data-role="ptz-note" role="status"></p>
+        </div>
+
         <dl class="monitor-ledger" aria-label="Stream diagnostics">
           <div class="ledger-cell">
             <dt>Host</dt>

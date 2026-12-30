@@ -943,6 +943,110 @@ function setRecordButton(card, status) {
   card.recordButton.disabled = !status.configured || isPending;
 }
 
+const PTZ_REPEAT_MS = 350;
+const PTZ_RETRY_MS = 30000;
+
+function setupPtz(card, cameraId) {
+  const base = `/api/cameras/${encodeURIComponent(cameraId)}/ptz`;
+  let repeatTimer = null;
+  let inFlight = false;
+
+  const note = (text) => {
+    card.ptzNote.textContent = text;
+  };
+
+  async function send(path, body) {
+    try {
+      await requestJson(`${base}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {})
+      });
+      note("");
+      return true;
+    } catch (error) {
+      note(error.message);
+      return false;
+    }
+  }
+
+  async function step(direction) {
+    if (inFlight) return true;
+    inFlight = true;
+    try {
+      return await send("/move", { direction });
+    } finally {
+      inFlight = false;
+    }
+  }
+
+  function release() {
+    window.clearInterval(repeatTimer);
+    repeatTimer = null;
+    card.ptz.querySelectorAll(".is-held").forEach((button) => button.classList.remove("is-held"));
+  }
+
+  card.ptz.querySelectorAll("[data-ptz]").forEach((button) => {
+    const direction = button.dataset.ptz;
+
+    button.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      release();
+      button.classList.add("is-held");
+      step(direction);
+      repeatTimer = window.setInterval(async () => {
+        if (!(await step(direction))) release();
+      }, PTZ_REPEAT_MS);
+    });
+
+    for (const type of ["pointerup", "pointerleave", "pointercancel"]) {
+      button.addEventListener(type, release);
+    }
+
+    // Keyboard activation has no pointer events, so it takes a single step.
+    button.addEventListener("click", (event) => {
+      if (event.detail === 0) step(direction);
+    });
+  });
+
+  card.ptz.querySelector('[data-role="ptz-stop"]').addEventListener("click", () => {
+    release();
+    send("/stop");
+  });
+
+  card.ptzPresets.addEventListener("change", async () => {
+    const id = card.ptzPresets.value;
+    if (!id) return;
+    await send("/presets/goto", { id });
+    card.ptzPresets.value = "";
+  });
+
+  async function loadCapabilities() {
+    let result;
+    try {
+      result = await requestJson(base);
+    } catch {
+      window.setTimeout(loadCapabilities, PTZ_RETRY_MS);
+      return;
+    }
+
+    if (result.supported === null) {
+      window.setTimeout(loadCapabilities, PTZ_RETRY_MS);
+      return;
+    }
+
+    card.ptz.hidden = !result.supported;
+    card.ptzPresets.replaceChildren(new Option("Go to preset…", ""));
+    for (const preset of result.presets || []) {
+      card.ptzPresets.append(new Option(preset.name, preset.id));
+    }
+    card.ptzPresetsWrap.hidden = !(result.presets || []).length;
+  }
+
+  loadCapabilities();
+}
+
 function createCard(status) {
   const fragment = elements.cameraCardTemplate.content.cloneNode(true);
   const root = fragment.querySelector(".monitor-card");
@@ -970,7 +1074,11 @@ function createCard(status) {
     recordButton: root.querySelector('[data-role="record"]'),
     recordLabel: root.querySelector('[data-role="record-label"]'),
     recordIcon: root.querySelector('[data-role="record"] .btn-icon'),
-    focusButton: root.querySelector('[data-role="focus"]')
+    focusButton: root.querySelector('[data-role="focus"]'),
+    ptz: root.querySelector('[data-role="ptz"]'),
+    ptzNote: root.querySelector('[data-role="ptz-note"]'),
+    ptzPresetsWrap: root.querySelector('[data-role="ptz-presets-wrap"]'),
+    ptzPresets: root.querySelector('[data-role="ptz-presets"]')
   };
 
   const playerState = getPlayerState(status.id);
@@ -1050,6 +1158,8 @@ function createCard(status) {
       await Promise.all([fetchStatus(), fetchRecordings()]);
     }
   });
+
+  setupPtz(card, status.id);
 
   if (elements.wallLoading) {
     elements.wallLoading.remove();

@@ -1014,6 +1014,76 @@ body.labels-hidden .viewfinder {
   gap: var(--space-8);
 }
 
+/* Pan and tilt pad */
+.ptz-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-16) var(--space-24);
+  padding: var(--space-8) var(--space-8) 0;
+}
+
+.ptz-panel[hidden],
+.ptz-presets[hidden] {
+  display: none;
+}
+
+.ptz-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 2.75rem);
+  grid-template-rows: repeat(3, 2.75rem);
+  gap: var(--space-4);
+}
+
+.ptz-btn {
+  padding: 0;
+  min-width: 2.75rem;
+  touch-action: manipulation;
+}
+
+.ptz-btn.is-held {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.ptz-up { grid-area: 1 / 2; }
+.ptz-left { grid-area: 2 / 1; }
+.ptz-stop { grid-area: 2 / 2; font-size: var(--text-xs); }
+.ptz-right { grid-area: 2 / 3; }
+.ptz-down { grid-area: 3 / 2; }
+
+.ptz-presets {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 12rem;
+}
+
+.ptz-presets-label {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.ptz-presets select {
+  min-height: 2.75rem;
+  padding: 0 var(--space-12);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-raised);
+  cursor: pointer;
+}
+
+.ptz-presets select:hover {
+  border-color: var(--accent);
+}
+
+.ptz-note {
+  flex-basis: 100%;
+  margin: 0;
+  min-height: 1.2em;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
 /* Technical telemetry ledger (kept lines serve a ledger job) */
 .monitor-ledger {
   display: grid;

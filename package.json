@@ -2,6 +2,7 @@
   "name": "tapo-viewer",
   "version": "1.0.0",
   "description": "Self-hosted live view, recording and motion timeline for Tapo cameras",
+  "license": "MIT",
   "private": true,
   "main": "src/server.js",
   "scripts": {

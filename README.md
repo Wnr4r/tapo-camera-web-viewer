@@ -2,6 +2,10 @@
 
 A self-hosted dashboard for Tapo cameras. It converts each camera's RTSP feed to HLS with FFmpeg, so you can watch, record and review motion in a browser without exposing camera credentials to it.
 
+![Live wall with two cameras, pan and tilt pads and preset menus](docs/screenshots/live-wall.png)
+
+*Screenshots use a test card and sample clips, not real cameras.*
+
 ## Features
 
 - Live wall for any number of cameras, with grid and focus layouts and per-camera restart.
@@ -11,6 +15,8 @@ A self-hosted dashboard for Tapo cameras. It converts each camera's RTSP feed to
 - Pan, tilt and saved preset positions over ONVIF, on cameras that support them. Hold an arrow to keep moving.
 - Password login. A device stays logged in until you choose **Log out**.
 - No database: clips, events, sessions and settings are plain files under `./data`.
+
+![Archive with clip player, filters and bulk actions](docs/screenshots/archive.png)
 
 ## Requirements
 
@@ -208,3 +214,7 @@ npm run dev        # reads .env; set PORT and the *_OUTPUT_DIR paths for local u
 - `Too many attempts`: wait 15 minutes or restart the container.
 - `Cross-origin request blocked`: your reverse proxy is not forwarding the `Host` header (see above).
 - A password containing `$` or `#` must be wrapped in single quotes in `.env`.
+
+## License
+
+[MIT](LICENSE)
